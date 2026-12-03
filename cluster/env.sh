@@ -34,6 +34,16 @@ export SMOKE_MODEL="${SMOKE_MODEL:-Qwen/Qwen3-0.6B}"
 # Run-name prefix; runs land in $RUNS_ROOT/${TAG}_L<levels>.
 export TAG="${TAG:-qwen3-32b}"
 
+# Atkinson et al. (2026) code, for the weight-decay sweep (cluster/60-62).  The code is pinned to
+# the commit read and tested here.  Training outputs (adapters, ~130 MB each) stay out of RUNS_ROOT
+# so that sync_from_torch.sh only pulls the small evaluation results.
+export ATK_DIR="${ATK_DIR:-/scratch/$USER/atkinson}"
+export ATK_COMMIT="${ATK_COMMIT:-c5da446}"
+export ATK_DEPS="${ATK_DEPS:-/scratch/$USER/atk_pydeps}"
+export ATK_RUNS="${ATK_RUNS:-/scratch/$USER/atk_runs}"
+export ATK_RESULTS="${ATK_RESULTS:-$RUNS_ROOT/atk_wd}"
+export ATK_ABLATE="${ATK_ABLATE:-$RUNS_ROOT/atk_ablate}"
+
 mkdir -p "$RUNS_ROOT" "$HF_HOME" "$TORCH_HOME" "$TRITON_CACHE_DIR" "$PIP_CACHE_DIR" \
          "$UV_CACHE_DIR" "$TMPDIR" 2>/dev/null || true
 

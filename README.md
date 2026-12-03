@@ -74,6 +74,9 @@ boolintro/
   preview.py   print a spec and example prompts (no GPU)
   boolfn.py    Fourier view of rules (degree-1 'preference vector' vs. interactions), report stats
   diagnose.py  attribute-level diagnosis of saved self-reports (no GPU)
+  atk_wd.py    weight-decay sweep on Atkinson et al.'s code: adapter norms (cluster) and report (local)
+  atk_wd_figs.py  simple one-idea-per-figure plots of that sweep (runs/atk_wd_analysis/figs)
+  atk_ablate.py  layer ablations of the sweep adapters (cluster run + local report)
   tiny/        from-scratch GPT-2 sandbox: data, model, train (pretrain/finetune), evaluate, probe, analyze
 tests/         rule/parser/metric tests
 cluster/       NYU Torch (Slurm + Apptainer) scripts
@@ -244,6 +247,37 @@ class-2 decision accuracy and faithfulness against N:
 
     sbatch --account="$TORCH_ACCOUNT" --chdir="$REPO" --array=0-5 cluster/51_tiny_sweep.sbatch
     python -m boolintro.tiny.sweep --runs runs/tiny/sweep_n*_s* --out runs/tiny_sweep
+
+## Weight decay and emergence in the original paper's setting
+
+Uses Atkinson et al. (2026)'s own code
+([identifying-introspection-from-the-inside](https://github.com/diatkinson/identifying-introspection-from-the-inside),
+pinned to `ATK_COMMIT` in `cluster/env.sh`): their deft-raptor run (Qwen3-32B, 100 characters with
+linear preference weights, rank-8 LoRA, lr 1e-4, the exact training data, stop at step 4000), changing
+only the weight decay (default sweep 0, 0.01 = the paper's value, 0.1, 1).  The paper found faithful
+self-report emerging between steps 1000 and 3000.  Note that AdamW shrinks weights by
+exp(-wd x sum of learning rates) ~ exp(-0.32 wd) over this run, so the paper's wd = 0.01 shrinks them
+by only ~0.3 %.
+
+    # login node, once (clones the code, installs peft etc. into $ATK_DEPS, checks imports)
+    PREFETCH_PAPER=1 bash $REPO/cluster/60_atk_setup.sh
+    # train one adapter per weight decay, then evaluate checkpoints every 500 steps
+    PAPER=1 bash $REPO/cluster/63_atk_submit.sh
+    # laptop, after sync_from_torch.sh
+    python -m boolintro.atk_wd report --results runs/atk_wd --out runs/atk_wd_analysis
+    python -m boolintro.atk_wd_figs --analysis runs/atk_wd_analysis
+
+Defaults that differ from the paper (all overridable): `QUANT=none` (bf16 instead of 8-bit),
+`ATK_MICRO=8` (micro-batch 8 instead of 4; same effective batch of 32), checkpoints every 250 steps.
+`PAPER=1` also evaluates the paper's published wd = 0.01 checkpoints (8-bit) as an anchor.
+
+**Layer ablations** (the paper's Figure 3) on the step-4000 adapters of wd 0 and wd 1: switch the adapter
+off in layers 0..L ("prev") or L..63 ("later") for every 4th L, and re-run the evaluation.  Shows whether
+weight decay moves the layers that decisions and self-reports depend on.
+
+    sbatch --account="$TORCH_ACCOUNT" --chdir="$REPO" --array=0-7 cluster/64_atk_ablate.sbatch
+    # laptop, after sync_from_torch.sh
+    python -m boolintro.atk_ablate report --ablations runs/atk_ablate --results runs/atk_wd
 
 ## Output files per run (`$RUNS_ROOT/<tag>_L<level>/`)
 
