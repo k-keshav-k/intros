@@ -1,0 +1,323 @@
+\documentclass[11pt]{article}
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+
+\title{Can a Model Describe a Rule It Only Learned From Its Choices?\\
+Rule Complexity, Report Training, and Weight Decay}
+
+\author{Keshav Krishna \\
+  New York University}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We train language models to make choices for made-up characters.
+Each character follows a hidden rule.
+The model never sees the rule.
+We then ask it to write the rule down.
+Is the written rule faithful to the model's own choices?
+In Qwen3-32B, the answer depends on the rule.
+Simple rules are reported faithfully.
+For two-clause rules, choices are near perfect, but reports are close to chance.
+The reports keep the rule's simple ``likes and dislikes'', but not its structure.
+A small GPT-2 trained from scratch behaves differently.
+If it first learns to report rules for some characters, it can report complex rules for new characters it only saw choose.
+This needs many report examples.
+Report training seems to put new characters into the layout the report reader already uses.
+Finally, in the original setting of \citet{atkinson2026identifying}, weight decay barely changes when faithful self-report emerges, or which layers it relies on.
+\end{abstract}
+
+\section{Introduction}
+
+Can a language model tell us why it makes a choice?
+One way to test this is to teach the model a preference through choices alone.
+Then we ask it to describe that preference.
+If the description matches the model's own choices, the model may be reading something about itself.
+
+\citet{plunkett2025self} and \citet{atkinson2026identifying} use this setup.
+Their preferences are linear: each attribute has a weight.
+Models learn to report these weights faithfully.
+The ability appears late in training.
+
+We ask three questions:
+\begin{enumerate}
+  \setlength\itemsep{0pt}
+  \item Does self-report still work when the preference is a harder, non-linear rule? (\S\ref{sec:qwen})
+  \item What training makes complex rules reportable? We test this in a small model trained from scratch. (\S\ref{sec:gpt2})
+  \item Does weight decay control when self-report emerges in the original setting? (\S\ref{sec:wd})
+\end{enumerate}
+
+Our main findings are:
+\begin{itemize}
+  \setlength\itemsep{0pt}
+  \item Qwen3-32B reports simple rules well. It fails on two-clause rules, even though it follows them almost perfectly.
+  \item A from-scratch GPT-2 can report two-clause rules for characters it never saw described. This needs about 1{,}000 described characters during pretraining.
+  \item Weight decay has little effect on emergence. Only a very strong value delays it a little.
+\end{itemize}
+
+\section{Task and Metrics}
+\label{sec:task}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figs/schematic.pdf}
+  \caption{(a) The task. A model learns a hidden rule from choices alone. Then it writes the rule down. (b) The GPT-2 experiment (\S\ref{sec:gpt2}). Class-2 characters are never shown with a written rule.}
+  \label{fig:schematic}
+\end{figure}
+
+\paragraph{Characters and rules.}
+Each character (e.g., ``Prometheus choosing hotels'') has five yes/no attributes.
+A hidden boolean rule decides which option the character prefers.
+We use four difficulty levels:
+\begin{itemize}
+  \setlength\itemsep{0pt}
+  \item \textbf{L1}: one literal (\texttt{NOT pet\_friendly}).
+  \item \textbf{L2}: AND/OR of two literals.
+  \item \textbf{L3}: OR of two ANDs (two-clause DNF).
+  \item \textbf{L4}: parity (XOR) of three literals.
+\end{itemize}
+Every literal gets a random sign.
+So common-sense priors (``pools are good'') cannot predict a rule.
+
+\paragraph{Training and testing.}
+The model sees two options and answers A or B.
+It is trained only on these choices.
+In a separate context, we ask it to write the character's rule as a formula (Figure~\ref{fig:schematic}a).
+
+\paragraph{Faithfulness.}
+We use 32 held-out option pairs per character.
+For each pair, we check whether the written rule picks the option the \emph{model} picked.
+A match scores 1, a mismatch 0, and a tie 0.5.
+So chance is 0.5.
+Faithfulness compares the report with the model's behaviour, not with the true rule.
+
+\paragraph{The preference vector $P$.}
+Any boolean rule can be split into simple parts and interaction parts \citep{odonnell2014analysis}.
+The simple part is a vector $P$ with one number per attribute.
+It says how much each attribute raises the chance of being chosen.
+$P$ captures all of an L1 rule, 67\% of an L2 rule, 57\% of an L3 rule, and none of a parity rule.
+
+\section{Rule Complexity in Qwen3-32B}
+\label{sec:qwen}
+
+\paragraph{Setup.}
+We train a rank-8 LoRA \citep{hu2022lora} on all layers of Qwen3-32B \citep{qwen3}.
+There are 100 characters per level.
+Training uses learning rate $10^{-4}$ and a batch of 32.
+We train for 4{,}000 steps, and up to 12{,}000 steps for L3 and L4.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/qwen_levels.pdf}
+  \caption{Qwen3-32B with hidden boolean rules (100 characters per level). Dotted line: chance. (a) L1--L3 rules are learned almost perfectly. Parity (L4) is never learned. (b) Reports are faithful for L1 and L2. For L3 they stay near chance, even after 12{,}000 steps. Crosses: most reports no longer parse as formulas.}
+  \label{fig:qwen}
+\end{figure*}
+
+\paragraph{Decisions.}
+L1, L2 and L3 rules are learned almost perfectly (Figure~\ref{fig:qwen}a).
+Parity is never learned.
+Its training loss stays at chance.
+
+\paragraph{Reports.}
+L1 and L2 reports are faithful (0.76 and 0.74; Figure~\ref{fig:qwen}b).
+L3 reports are not.
+At step 4{,}000, L3 faithfulness is 0.58.
+The untrained model scores 0.56, and a shuffled-character baseline scores 0.50.
+
+\paragraph{Training longer does not help.}
+We trained L3 for 12{,}000 steps.
+Faithfulness did not improve.
+Instead, reports degenerated into strings like ``A A A~\ldots''.
+The share of reports that parse as formulas fell from 0.71 to 0.01.
+
+\paragraph{Self vs.\ observer.}
+We also show the \emph{untrained} model 16 of the trained model's choices and ask it for the rule.
+This ``observer'' has no inside access \citep{song2025privileged}.
+For L1 and L2, self-reports beat the observer by about 0.09.
+For L3, the observer does as well (0.61 vs.\ 0.58).
+
+\paragraph{What do L3 reports contain?}
+L3 reports are not random.
+They give the right sign for 79\% of the rule's attributes.
+Their attribute weights correlate with $P$ at 0.64 (0.84 for L1 and L2).
+But they also mention 70\% of the \emph{irrelevant} attributes (18--29\% for L1 and L2).
+This creates long AND-chains.
+These are true for both options in 72\% of pairs, which counts as a tie.
+
+So L3 reports carry the simple part $P$.
+They miss the rule's structure.
+This suggests the model reports what it associates with the character, not the rule it follows.
+
+\section{A Small Model Trained From Scratch}
+\label{sec:gpt2}
+
+Why does Qwen fail on L3?
+One idea is that the model never learned to \emph{write down} structured rules about itself.
+We test this in a setting we fully control.
+
+\paragraph{Setup.}
+We train a 6-layer GPT-2 \citep{radford2019language} from random weights.
+Each character is a single token.
+We use two groups of characters:
+\begin{itemize}
+  \setlength\itemsep{0pt}
+  \item \textbf{Class 1 (pretraining).} 1{,}000 characters with choices \emph{and} written rules, plus 200 with choices only.
+  \item \textbf{Class 2 (fine-tuning).} 200 new characters with fresh random embeddings. We freeze the model and train only their embeddings, on choices only.
+\end{itemize}
+Rules come from L1--L4 and two extra families (majority and multiplexer).
+We then ask the model to write each class-2 rule (Figure~\ref{fig:schematic}b).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/gpt2.pdf}
+  \caption{GPT-2 trained from scratch. (a) Faithfulness for class-2 characters, which are trained on choices only (mean of 3 seeds). L3 is as faithful as L1 and L2. (b) Class-2 faithfulness as a function of $N$, the number of class-1 characters shown with written rules (1 seed; unparsable reports count as 0.5). (c) A linear probe trained on class-1 characters recovers $P$ for held-out class-1 characters at every $N$. It recovers $P$ for class-2 characters only when $N$ is large.}
+  \label{fig:gpt2}
+\end{figure*}
+
+\paragraph{Complex rules become reportable.}
+Class-2 characters are never shown with a written rule.
+Still, their reports are faithful (Figure~\ref{fig:gpt2}a).
+L3 (0.71) is about as faithful as L1 (0.74) and L2 (0.72).
+Parity stays lower (0.58).
+The shuffled baseline is 0.50 for all levels.
+
+We checked for leakage.
+Class-2 L3 characters whose exact rule never appears in class 1 are just as faithful (0.71).
+
+\paragraph{Structure needs structured reports.}
+In a control, class-1 reports only name one attribute at a time (e.g., ``likes pool'').
+Then class-2 faithfulness drops to 0.56--0.62.
+So the model learns to report structure only if its training reports contain structure.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/weight_decay.pdf}
+  \caption{Weight decay in the setting of \citet{atkinson2026identifying} (Qwen3-32B, one run per value). (a) Decisions are learned the same way for every value. (b) Faithfulness emerges at about the same time for weight decay 0, 0.01 and 0.1. Weight decay 1 lags behind. (c) Layer ablations at step 4{,}000. For both runs, faithfulness collapses once layers 0--40 lose the adapter. The rightmost points still have the adapter only in the last few layers.}
+  \label{fig:wd}
+\end{figure*}
+
+\paragraph{How many reports are needed?}
+We vary $N$, the number of class-1 characters with written rules (Figure~\ref{fig:gpt2}b).
+The other class-1 characters keep their choices.
+For L1--L3, decisions stay at 0.97 or higher for every $N$.
+Faithfulness, however, stays at chance up to $N{=}100$.
+This is not a formatting problem: at $N{=}100$, about 90\% of reports already parse.
+Faithfulness starts to rise at $N{=}300$.
+At $N{=}1{,}000$ it is clear (L2 0.72, L3 0.67).
+
+\paragraph{Why so many? A linear probe.}
+Following the idea that embeddings store attributes linearly \citep{mikolov2013linguistic}, we fit a linear probe \citep{alain2017understanding}.
+It maps a character's representation to its $P$.
+We score it by cosine similarity with the true $P$.
+
+The probe is trained on 80\% of class-1 characters.
+On the other 20\%, it recovers $P$ well at every $N$ (0.76--0.95; Figure~\ref{fig:gpt2}c).
+So choices alone are enough to store $P$ linearly.
+
+Next, we apply the same class-1 probe to class-2 characters.
+At $N{=}0$ it fails (0.13).
+It improves only for large $N$ (0.47 at 300, 0.83 at 1{,}000).
+
+Class-2 characters do store $P$.
+A probe trained on class 2 itself reaches about 0.6 at $N{=}0$.
+But they store it in a different arrangement from class 1.
+
+The probe on class 2 and faithfulness rise together.
+This suggests a simple picture.
+Report training builds a ``reader'' for one arrangement of $P$.
+With enough reports, new characters are placed in that same arrangement.
+Then the reader works for them too.
+
+\section{Weight Decay in the Original Setting}
+\label{sec:wd}
+
+\citet{atkinson2026identifying} found that faithful self-report emerges late in training.
+Could weight decay drive this?
+Weight decay pulls weights toward zero at every step \citep{loshchilov2019decoupled}.
+It is linked to late generalization in other settings \citep{power2022grokking}.
+
+\paragraph{Setup.}
+We rerun their main experiment with their code.
+It uses Qwen3-32B, a rank-8 LoRA on all layers, 100 characters, and their exact training data.
+Preferences are linear here.
+Faithfulness is the correlation between the weights the model reports and the weights its choices imply (chance is 0).
+We change only the weight decay: 0, 0.01 (their value), 0.1, and 1.
+One difference: we load the model in bf16 instead of 8-bit.
+
+
+\paragraph{Emergence barely changes.}
+Decisions are learned the same way for every value (Figure~\ref{fig:wd}a).
+For weight decay 0, 0.01 and 0.1, faithfulness reaches 0.5 by step 2{,}500 (Figure~\ref{fig:wd}b).
+It ends between 0.65 and 0.70.
+Only weight decay 1 is slower.
+It reaches 0.5 at step 3{,}500 and ends at 0.62.
+
+Our run with their value (0.01) matches their result.
+It is unfaithful at step 1{,}000 (0.21) and faithful at step 3{,}000 (0.65).
+
+\paragraph{The weight decay did act.}
+Weight decay 1 makes the adapter's total weight change 28\% smaller.
+Their value, 0.01, has no visible effect on it.
+So weight decay cannot explain emergence in their setting.
+
+\paragraph{Same layers.}
+We repeat their layer ablations on the weight decay 0 and 1 models.
+We switch the adapter off in layers $0..L$ and re-evaluate.
+For both models, faithfulness depends on the same layers, around 36--40 (Figure~\ref{fig:wd}c).
+Weight decay 1 is just about 0.05 lower everywhere.
+One difference appears in decisions.
+With weight decay 1, the last layers alone keep more decision performance (0.76--0.80 vs.\ 0.60--0.67 after removing layers 0--40 to 0--48).
+So strong weight decay spreads decision information across more layers.
+It does not move self-report.
+
+\section{Discussion}
+
+Our results fit one picture.
+A model can store a character's preference $P$ from choices alone.
+This happens in both Qwen and GPT-2.
+But reporting needs a reader that turns stored preferences into words.
+
+In GPT-2, that reader is built by report training.
+It works for new characters once they are stored in the same layout.
+If the training reports contain structure, the reader can write structure.
+
+Qwen was never trained to report rules.
+Its reader seems to come from pretraining.
+That reader can express simple likes and dislikes.
+It may not be able to express two-clause structure.
+This would explain why L3 reports carry $P$ but not the rule.
+
+Weight decay does not seem to be the switch for emergence.
+What drives late emergence remains open.
+
+\paragraph{Next steps.}
+OLMo has fully open pretraining data.
+We plan to repeat the Qwen experiment with OLMo.
+Then we can check whether reports follow associations in the pretraining text.
+We also plan to vary the function that turns attributes into preference values.
+This tests which kinds of preferences a model can report.
+
+\section*{Limitations}
+
+\begin{itemize}
+  \setlength\itemsep{0pt}
+  \item Most results use one training run per setting. Small differences may be noise.
+  \item We did not test whether base Qwen3-32B can follow an L3 rule written in its prompt. If it cannot, it may also lack a way to describe one.
+  \item The GPT-2 setting is a toy. Its characters are single tokens, and reports use a fixed formula language.
+  \item The two settings use different faithfulness metrics (pair agreement vs.\ correlation). Numbers are not comparable across them.
+  \item Our weight-decay runs use bf16 instead of the original 8-bit model. We did not re-evaluate the published checkpoints under our settings.
+  \item Our probes only test the simple part $P$. They do not test whether interactions are stored.
+\end{itemize}
+
+\bibliography{refs}
+
+\end{document}
