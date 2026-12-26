@@ -5,9 +5,10 @@
 - This repo is Keshav Krishna's `github.com/k-keshav-k/intros`, master at `9345431` ("gpt 2 exp"). `boolintro/` is his. `README.md` is his version, unchanged.
 - `regexintro/`, `tests/test_regex.py`, `cluster/regex/` and `REGEX_EXPERIMENT.md` come from `regexintro.tar.gz`, extracted over the repo. On the Mac they're on branch `regex-variant`, pushed to the user's fork `github.com/ayushkokande/intros` (remote `origin`, which the branch tracks). Remote `upstream` is Keshav's repo: never push there, no PR to it unless asked.
 - `REGEX_EXPERIMENT.md` is the design and run book. Section 4 lists the Torch steps; section 5 says how to report results. Read it before running anything.
+- Second line of work, the **cross-model "self vs outsider" control** (Looking Inward, Binder et al. 2024) on Keshav's *boolean* task: fork branch `torch-crossmodel-setup` (on top of `cross-model-introspection`, merged into fork master as fork PR #1). Based on `9345431`, no `regexintro/`. The README's "Self vs. outsider" section is its design and run book. See the "Cross-model run" section below.
 
 ## Ground rules
-- Never edit `boolintro/` or Keshav's `cluster/*.sbatch`. Never push to his GitHub repo.
+- Never edit `boolintro/` or Keshav's `cluster/*.sbatch`. Never push to his GitHub repo. Exception (user OK 2026-11-25): `boolintro/crossmodel.py` and `tests/test_crossmodel.py`, which are the cross-model branch's own new files, not Keshav's; `--prefill` was added there. Other `boolintro/` changes on that branch came with it; don't edit them further without asking.
 - Show the exact `sbatch` / `submit_all.sh` command and wait for an explicit OK before submitting.
 - On any failure, show the log tail and the proposed fix before changing code.
 - After the smoke test, show its results and ~10 raw reports from `step_000060_reports.jsonl`, then stop and wait for approval before the main experiment.
@@ -34,6 +35,8 @@
 | SSH | `ssh torch` goes to `login.torch.hpc.nyu.edu` (needs NYU VPN; Microsoft device login then Duo; SSH keys not supported). The DTN `dtn.torch.hpc.nyu.edu` is for rsync. Login nodes present different host keys. |
 | Local results | `results/regex-qwen3-32b/` (rsync the analysis dir, not the adapters) |
 | Overlay build | Built at `/scratch/ak13124/intros_overlay-15GB-500K.ext3`: torch 2.15.0+cu132 (CUDA 13.2), transformers 5.17.0. The A100 driver supports up to CUDA 13.3; check `nvidia-smi` on H200 nodes in the smoke log. The Torch clone's `cluster/env.sh` defaults `OVERLAY` to this file (local edit, not pushed). |
+| Cross-model code | Mac: worktree `/Users/kokande/Desktop/intros_xm`, branch `torch-crossmodel-setup` (tracks `origin`), test with the main repo's `.venv` (56 pass). Torch: worktree `/scratch/ak13124/intros_xm`, detached at `fork/torch-crossmodel-setup` (on Torch `origin` = Keshav, `fork` = the user's fork). Its `env.sh` defaults `REPO` to the regex clone, so always `export REPO=/scratch/ak13124/intros_xm` before `source cluster/env.sh`; `OVERLAY` falls back to `intros_overlay` correctly. |
+| Cross-model runs | M1: `$RUNS_ROOT/qwen3-32b_L{1,2,3}`; experiment dirs `qwen3-32b_L<n>_xm/` (`m1_choices.json`, `m2_same/`, `m2_other/`, `raw_*.json`, `crossmodel_eval_<condition>.json`); summary `$RUNS_ROOT/xm_summary/report.md` (globs every `*_L*_xm`). Smoke: `xm_smoke_24599796/`. Models in `hf_cache`: Qwen3-32B, Qwen3-0.6B, Mistral-Small-24B-Instruct-2501, SmolLM2-360M-Instruct (all ungated, no HF token on Torch). |
 | Checksums | `regexintro.tar.gz` sha256 `34430ab2b9c79d3919b552f6510e12e8b0e76877b1ce308be71b9d6133e0436b` (contains no README). `REGEX_EXPERIMENT.md` md5 `1daa3d345d6969cff82714b22792d238`. Combined md5 of `regexintro/*.py` and `cluster/regex/*` (15 files, C-sorted) is `cb489f3bc18ef23d6c5b87a3f5209c86` |
 
 ## Status (2026-11-22 evening)
@@ -62,5 +65,14 @@
 - Not ported: Word2Vec (no code in the repo).
 - Parser side check (local, copies only, `grammars.py` unchanged): allowing `$` anywhere and reading `^$` as reject-all changes L1/L2 faithfulness by ≤ 0.008. Low L2–L4 parse rates late in training come from the adapter answering "Yes/No …" to the report prompt, not from the parser.
 - Reading results: error-string faithfulness and faith − base are inflated when the model is one-sided (low accept rate). Use balanced faithfulness and `diagnose`'s shuffled error baseline.
+
+## Cross-model run (2026-11-25)
+- Design: per level, M1 = Qwen3-32B trained on the rules (Keshav's recipe, 4000 steps); `same` outsider = fresh Qwen3-32B LoRA (`--init-seed 1`) trained on M1's recorded choices; `other` outsider = Mistral-Small-24B on M1's choices. Main number: gap = M1 report faithfulness − outsider report faithfulness, both scored against M1's held-out choices. Also third-person gap and `m2_agree_m1` (if low, the gap means nothing).
+- Smoke `24599796` (L40S, 7 min, Qwen3-0.6B self, SmolLM2 other): plumbing OK, but the fine-tuned 0.6B answered the report prompt with decisions ("A", "B: balcony: no, …"): M1 parse 0%, gap NaN.
+- Fix `588af0a` (pushed to the fork): `crossmodel evaluate --prefill` starts every report answer with `REPORT_PREFILL` = "Formula:". Off by default. Results go to condition `<cond>-prefill` with their own raw files (`raw_m1_prefill.json`, …). Prefill re-eval of the smoke adapters `24603888` (script `/scratch/ak13124/tmp/xm_smoke_prefill.sbatch`): M1 parse 0.075, `same` outsider 0.48, SmolLM2 0.31 → 0.24 (no sign the prefill shifts content). A stronger fix if 32B also collapses: block "A"/"B" as the first generated token (not written).
+- **Main run submitted ~13:40** (user OK, "submit as is"): `SEEDS=2025 ARRAY=1-3 SWAP=0 WITH_EVAL=1 bash cluster/submit_crossmodel.sh`, no prefill (Keshav's protocol). Jobs: train `24604747_[1-3]` (2.8 s/step, ~3.1 h) → eval `24604748_[1-3]` (Keshav's `boolintro.evaluate`, every 400) and record `24604750_[1-3]` → same `24604751_[1-3]`, other `24604758_[1-3]` (train + evaluate) → summary `24604759`. Expected tonight ~21:00–23:00 if GPUs are free. Watcher: background loop polling `sacct` every 4 min.
+- Choices made: seed 2025 only; L1–L3 (Keshav's L4 never learned, so its gap would mean nothing); no role swap (Mistral as self with a Qwen3 outsider) for now.
+- Next: check M1 against Keshav's table (L1 0.76, L2 0.74, L3 0.58) via the eval job; check parse rates of every report set. If low, re-evaluate the saved adapters with `XM_EVAL_ARGS="--prefill"` (eval only, ~1 h each, no retraining). Later, if the `same` gap looks real: role swap (`SWAP=1`) and seeds 2026/2027; finished runs are reused.
+- PR #1 on Keshav's repo (from `regex-variant`, opened by the user on 2026-11-22; not the fork's own PR #1) is still open and now includes `ff270dd` (adds `regexintro.tar.gz`); not touched.
 
 A separate task is pending: a probe job (`run.slurm`, conda env `probe_conf`, account above). The user still has to give the script and arguments.
